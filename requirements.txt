@@ -1,0 +1,7 @@
+streamlit
+google-genai
+opencv-python
+zxing-cpp
+requests
+python-dotenv
+pytest

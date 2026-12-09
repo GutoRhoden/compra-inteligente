@@ -5,3 +5,4 @@ zxing-cpp
 requests
 python-dotenv
 pytest
+beautifulsoup4==4.15.0

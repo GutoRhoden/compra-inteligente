@@ -11,7 +11,7 @@ from pathlib import Path
 
 DEFAULT_DATABASE_PATH = "data/compra_inteligente.db"
 DEFAULT_SQLITE_TIMEOUT: float = 30.0
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class SchemaVersionError(RuntimeError):
@@ -83,6 +83,75 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_nfce_items_document_id ON nfce_items(document_id)",
     "CREATE INDEX IF NOT EXISTS idx_nfce_items_description ON nfce_items(description)",
     "CREATE INDEX IF NOT EXISTS idx_nfce_payments_document_id ON nfce_payments(document_id)",
+)
+
+_MIGRATION_1_TO_2_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS item_categorizations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_id INTEGER NOT NULL UNIQUE REFERENCES nfce_items(id) ON DELETE CASCADE,
+        category TEXT CHECK (
+            category IS NULL OR category IN (
+                'Hortifruti',
+                'Carnes e proteínas',
+                'Laticínios',
+                'Cereais e grãos',
+                'Bebidas',
+                'Produtos industrializados',
+                'Limpeza',
+                'Higiene pessoal',
+                'Outros'
+            )
+        ),
+        status TEXT NOT NULL CHECK (
+            status IN ('classified', 'ambiguous', 'unclassified', 'fallback_unavailable')
+        ),
+        method TEXT NOT NULL CHECK (
+            method IN ('deterministic_rule', 'gemini_semantic', 'none')
+        ),
+        confidence TEXT NOT NULL CHECK (
+            confidence IN ('high', 'medium', 'low')
+        ),
+        justification TEXT CHECK (
+            justification IS NULL OR length(trim(justification)) > 0
+        ),
+        classifier_version TEXT NOT NULL CHECK (length(trim(classifier_version)) > 0),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        CHECK (
+            (
+                status = 'classified'
+                AND category IS NOT NULL
+                AND method IN ('deterministic_rule', 'gemini_semantic')
+                AND confidence IN ('high', 'medium')
+                AND justification IS NOT NULL
+                AND length(trim(justification)) > 0
+            )
+            OR (
+                status = 'ambiguous'
+                AND category IS NULL
+                AND method IN ('deterministic_rule', 'gemini_semantic')
+                AND confidence = 'low'
+                AND justification IS NOT NULL
+                AND length(trim(justification)) > 0
+            )
+            OR (
+                status = 'unclassified'
+                AND category IS NULL
+                AND method IN ('none', 'gemini_semantic')
+                AND confidence = 'low'
+            )
+            OR (
+                status = 'fallback_unavailable'
+                AND category IS NULL
+                AND method = 'none'
+                AND confidence = 'low'
+            )
+        )
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_item_categorizations_category ON item_categorizations(category)",
+    "CREATE INDEX IF NOT EXISTS idx_item_categorizations_status ON item_categorizations(status)",
 )
 
 
@@ -195,15 +264,23 @@ class DatabaseManager:
 
     @staticmethod
     def apply_schema(conn: sqlite3.Connection) -> None:
-        """Aplica o schema se `user_version == 0` ou valida compatibilidade."""
+        """Aplica o schema v2 ou migra incrementalmente de v1 para v2."""
         current_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
         if current_version == SCHEMA_VERSION:
             return
-        if current_version != 0:
-            raise SchemaVersionError(
-                f"Versão de schema incompatível: encontrada {current_version}, "
-                f"esperada 0 ou {SCHEMA_VERSION}."
-            )
-        for statement in _SCHEMA_STATEMENTS:
-            conn.execute(statement)
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        if current_version == 0:
+            for statement in _SCHEMA_STATEMENTS:
+                conn.execute(statement)
+            for statement in _MIGRATION_1_TO_2_STATEMENTS:
+                conn.execute(statement)
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            return
+        if current_version == 1:
+            for statement in _MIGRATION_1_TO_2_STATEMENTS:
+                conn.execute(statement)
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            return
+        raise SchemaVersionError(
+            f"Versão de schema incompatível: encontrada {current_version}, "
+            f"esperada 0, 1 ou {SCHEMA_VERSION}."
+        )

@@ -222,7 +222,7 @@ def test_invalid_timeout_is_rejected(tmp_path: Path, bad_timeout: object) -> Non
         DatabaseManager(tmp_path / "t.db", timeout=bad_timeout)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("bad_version", [2, 99])
+@pytest.mark.parametrize("bad_version", [3, 99])
 def test_schema_version_higher_than_supported_raises_without_downgrading(
     tmp_path: Path,
     bad_version: int,
@@ -246,14 +246,14 @@ def test_schema_version_lower_nonzero_raises_without_overwriting(
     db_file = tmp_path / "old.db"
     manager = DatabaseManager(db_file)
     with manager.transaction() as conn:
-        conn.execute("PRAGMA user_version = 1")
+        conn.execute("PRAGMA user_version = 2")
 
-    monkeypatch.setattr("src.repositories.database.SCHEMA_VERSION", 2)
+    monkeypatch.setattr("src.repositories.database.SCHEMA_VERSION", 3)
     with pytest.raises(SchemaVersionError):
         manager.initialize_schema()
 
     with manager.connection() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
 
 
 def test_open_connection_closes_conn_when_pragma_fails(

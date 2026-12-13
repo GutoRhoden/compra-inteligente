@@ -1,37 +1,100 @@
 # Compra Inteligente — AI Market Insights
 
-Aplicação para análise financeira e nutricional de compras de supermercado por meio de notas fiscais eletrônicas ao consumidor (NFC-e).
+Aplicação em Python 3.13 para registro estruturado, categorização híbrida e análise determinística de compras de supermercado a partir de Notas Fiscais de Consumidor Eletrônicas (NFC-e) da SEFAZ-RS.
 
-## Tecnologias previstas
+---
 
-- Python 3.13
-- Streamlit
-- SQLite
-- Gemini API
-- OpenCV / ZXing
-- Open Food Facts
-- Git
+## 1. Problema que a Solução Busca Resolver
 
-## Estrutura do projeto
+Cupons fiscais de supermercado contêm informações valiosas sobre consumo, preços e hábitos de compra, mas ficam dispersos em papéis ou portais públicos com descrições abreviadas (ex.: `PAPEL HIG NEED 60 1 UN`). O **Compra Inteligente** automatiza a leitura do QR Code da NFC-e, extrai os dados fiscais oficiais, persiste o histórico localmente com precisão decimal (`Decimal`), categoriza os produtos com abordagem híbrida (regras determinísticas + Gemini) e fornece análises financeiras, de produtos e temporais.
+
+---
+
+## 2. Funcionalidades Implementadas
+
+- **Leitura e Validação de QR Code (`QRCodeService`, `url_validator`)**: decodificação de imagens com OpenCV/ZXing e validação estrutural/normativa da URL oficial da SEFAZ-RS.
+- **Consulta Pública Segura (`NFCeHttpClient`, `NFCeParserService`, `NFCeConsultaService`)**: obtenção segura da página HTML da SEFAZ-RS (com proteção contra SSRF e redirecionamentos indevidos), extração de emitente, itens, totais e pagamentos, e reconciliação com os metadados do QR Code.
+- **Persistência Local em SQLite (`DatabaseManager`, `NFCeRepository`, `NFCeStorageService`)**: schema v2 com transações ACID, `PRAGMA foreign_keys = ON`, modo WAL, prevenção de duplicidade por chave de acesso (44 dígitos) e preservação integral de `Decimal` e proveniência dos dados.
+- **Categorização Híbrida de Produtos (`DeterministicCategorizer`, `GeminiCategorizer`, `ProductCategorizationService`)**: taxonomia fechada de 9 categorias (`ProductCategory`), normalização de descrições fiscais, regras determinísticas prioritárias e fallback semântico opcional via Google Gemini com validação de evidência literal.
+- **Análise Financeira, de Produtos e Temporal**:
+  - `FinancialAnalysisService`: total fiscal confirmado, ticket médio, participação percentual por categoria e valores por estado de categorização.
+  - `ProductAnalysisService`: identidade por GTIN/EAN (com dígito verificador módulo 10) ou descrição normalizada, ranking por gasto, quantidades por unidade, recorrência (`distinct_documents_count >= 2`), última compra, intervalo médio e resumo de preços unitários (`min`/`avg`/`max`).
+  - `TemporalAnalysisService`: séries `DAILY`, `WEEKLY` (ISO) e `MONTHLY`, direção descritiva (`UP`, `DOWN`, `STABLE`, `INSUFFICIENT_DATA`) e breakdown por estabelecimento.
+- **Interface Streamlit (`app.py`, `src/interface/`)**: navegação com **Dashboard**, **Nova consulta**, **Histórico** paginado e **Sobre o projeto**.
+
+---
+
+## 3. Tecnologias Utilizadas
+
+| Tecnologia | Papel no Projeto |
+|---|---|
+| **Python 3.13** | Linguagem principal, tipagem estática e `Decimal` nativo. |
+| **Streamlit** | Interface web interativa para upload de NFC-e, histórico e dashboard. |
+| **SQLite (`sqlite3`)** | Banco relacional local embutido, sem dependência de servidor externo. |
+| **OpenCV / `zxing-cpp`** | Leitura e decodificação de QR Codes em imagens. |
+| **Requests + BeautifulSoup4** | Consulta HTTP segura e parsing do HTML público da SEFAZ-RS. |
+| **`google-genai`** | Classificação semântica opcional via API Gemini com saída JSON estruturada. |
+| **pytest** | Suíte automatizada de testes unitários e de integração offline. |
+
+---
+
+## 4. Visão Geral da Arquitetura e Fluxo
+
+A aplicação segue arquitetura em camadas desacopladas (`interface` $\rightarrow$ `services` $\rightarrow$ `repositories` $\rightarrow$ `models` + `utils`). A interface Streamlit nunca acessa SQLite diretamente, não executa SQL e não converte valores monetários para `float`.
+
+Documentação detalhada:
+- [Arquitetura e Fluxos](docs/architecture.md)
+- [IA e Classificação Híbrida](docs/ai-and-classification.md)
+- [Configuração e Testes](docs/setup-and-testing.md)
+
+---
+
+## 5. Como Configurar e Executar no Windows
+
+```powershell
+# 1. Criar e ativar o ambiente virtual Python 3.13
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+# 2. Instalar dependências
+.\.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
+
+# 3. Configurar variáveis de ambiente (copie .env.example para .env)
+Copy-Item .env.example .env
+
+# 4. Executar a aplicação Streamlit
+.\.venv\Scripts\python.exe -m streamlit run app.py
+
+# 5. Executar a suíte de testes
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+---
+
+## 6. Estrutura de Diretórios
 
 ```text
 compra-inteligente/
-├── app.py                  # Ponto de entrada da aplicação Streamlit
-├── requirements.txt        # Dependências do projeto
-├── .env.example            # Modelo de variáveis de ambiente
-├── .gitignore              # Regras de arquivos ignorados pelo Git
-├── README.md               # Documentação inicial do projeto
-├── src/                    # Código-fonte da aplicação
-│   ├── interface/          # Camada de apresentação (páginas e componentes Streamlit)
-│   ├── services/           # Regras de negócio e integrações externas
-│   ├── models/             # Modelos e entidades de domínio
-│   ├── repositories/       # Camada de persistência e acesso ao banco SQLite
-│   └── utils/              # Utilitários e funções auxiliares reutilizáveis
-├── tests/                  # Testes automatizados
-├── data/                   # Armazenamento local (ex.: banco SQLite)
-└── docs/                   # Documentação técnica e de apoio
+├── app.py                     # Ponto de entrada Streamlit
+├── requirements.txt           # Dependências diretas
+├── requirements-lock.txt      # Dependências fixadas
+├── .env.example               # Modelo de variáveis de ambiente
+├── .streamlit/config.toml     # Configurações do Streamlit
+├── docs/                      # Documentação técnica e pesquisa HTML
+├── src/
+│   ├── interface/             # Bootstrap, validadores, formatadores e views
+│   ├── models/                # Dataclasses imutáveis e enums de domínio
+│   ├── repositories/          # Infraestrutura SQLite e repositórios
+│   ├── services/              # Regras de negócio, workflows e análises
+│   └── utils/                 # Parsers decimais e validação de URLs
+└── tests/                     # Suíte automatizada (655 testes)
 ```
 
-## Status
+---
 
-Estrutura inicial criada. Nenhuma dependência foi instalada e nenhuma funcionalidade de negócio foi implementada até o momento.
+## 7. Limitações Conhecidas e Estado Atual
+
+- **Escopo fiscal**: consulta pública implementada para o layout da **SEFAZ-RS**.
+- **Descontos por item**: o HTML público da SEFAZ-RS não expõe desconto individual por item (`NFCeItem.discount_amount` permanece `None`).
+- **Funcionalidades planejadas (não implementadas nesta versão)**: acompanhamento de orçamento, integração visual completa dos novos serviços de análise de produtos e séries temporais no Dashboard, e insights nutricionais (ex.: Open Food Facts).
+- **Estado atual**: 655 testes automatizados aprovados em execução offline.

@@ -454,6 +454,55 @@ class NFCeHttpClient:
                 "Falha na verificação TLS/SSL ao consultar o servidor oficial.",
                 status=NFCeConsultationStatus.CONNECTION_ERROR,
             ) from exc
+        except requests.exceptions.ConnectionError as exc:
+            parsed_target = urlparse(target_url)
+            if (
+                parsed_target.hostname
+                and parsed_target.hostname.lower() == "www.sefaz.rs.gov.br"
+                and parsed_target.query
+            ):
+                fallback_url = (
+                    f"https://dfe-portal.svrs.rs.gov.br/Dfe/QrCodeNFce?{parsed_target.query}"
+                )
+                logger.warning(
+                    "Conexão resetada em www.sefaz.rs.gov.br; tentando fallback oficial SVRS."
+                )
+                self._validate_initial_url(fallback_url)
+                self._verify_host_resolves_to_public_ips("dfe-portal.svrs.rs.gov.br")
+                try:
+                    response = session.get(
+                        fallback_url,
+                        headers=headers,
+                        timeout=(self._connect_timeout, self._read_timeout),
+                        allow_redirects=False,
+                        verify=True,
+                        stream=True,
+                    )
+                except requests.exceptions.ConnectTimeout as fb_exc:
+                    raise NFCeConnectTimeoutError(
+                        "Tempo limite de conexão excedido ao consultar a SEFAZ-RS.",
+                        status=NFCeConsultationStatus.TIMEOUT,
+                    ) from fb_exc
+                except requests.exceptions.ReadTimeout as fb_exc:
+                    raise NFCeReadTimeoutError(
+                        "Tempo limite de leitura excedido ao consultar a SEFAZ-RS.",
+                        status=NFCeConsultationStatus.TIMEOUT,
+                    ) from fb_exc
+                except requests.exceptions.SSLError as fb_exc:
+                    raise NFCeConnectionError(
+                        "Falha na verificação TLS/SSL ao consultar o servidor oficial.",
+                        status=NFCeConsultationStatus.CONNECTION_ERROR,
+                    ) from fb_exc
+                except requests.exceptions.RequestException as fb_exc:
+                    raise NFCeConnectionError(
+                        "Falha de rede ou conexão ao consultar a SEFAZ-RS.",
+                        status=NFCeConsultationStatus.CONNECTION_ERROR,
+                    ) from fb_exc
+            else:
+                raise NFCeConnectionError(
+                    "Falha de rede ou conexão ao consultar a SEFAZ-RS.",
+                    status=NFCeConsultationStatus.CONNECTION_ERROR,
+                ) from exc
         except requests.exceptions.RequestException as exc:
             raise NFCeConnectionError(
                 "Falha de rede ou conexão ao consultar a SEFAZ-RS.",

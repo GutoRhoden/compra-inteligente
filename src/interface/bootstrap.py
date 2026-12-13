@@ -20,11 +20,18 @@ from src.repositories.database import (
     DatabaseManager,
     SchemaVersionError,
 )
+from src.services.categorization_workflow_service import NFCeCategorizationWorkflowService
+from src.services.deterministic_categorizer import DeterministicCategorizer
+from src.services.gemini_categorizer import GeminiCategorizer
 from src.services.nfce_consulta_service import NFCeConsultaService
 from src.services.nfce_http_client import NFCeHttpClient
 from src.services.nfce_parser_service import NFCeParserService
 from src.services.nfce_storage_service import NFCeStorageService
 from src.services.nfce_workflow_service import NFCeWorkflowService
+from src.services.product_categorization_service import ProductCategorizationService
+from src.services.product_categorization_storage_service import (
+    ProductCategorizationStorageService,
+)
 from src.services.qr_code_service import QRCodeService
 
 logger = logging.getLogger(__name__)
@@ -100,3 +107,43 @@ def build_workflow_service(
 def get_workflow_service() -> NFCeWorkflowService:
     """Retorna a instância compartilhada e stateless de `NFCeWorkflowService`."""
     return build_workflow_service()
+
+
+def build_categorization_workflow_service(
+    *,
+    db_path: str | Path | None = None,
+) -> NFCeCategorizationWorkflowService:
+    """Constrói o `NFCeCategorizationWorkflowService` sem manter conexões abertas."""
+    load_dotenv(override=False)
+    target_db_path = _resolve_effective_db_path(db_path)
+
+    try:
+        database_manager = DatabaseManager(target_db_path)
+        database_manager.initialize_schema()
+    except SchemaVersionError as exc:
+        logger.error(
+            "Falha de compatibilidade de schema no bootstrap de categorização (%s).",
+            type(exc).__name__,
+        )
+        raise BootstrapError(_BOOTSTRAP_SCHEMA_ERROR_MSG) from exc
+    except (sqlite3.Error, OSError) as exc:
+        logger.error(
+            "Falha de armazenamento/IO no bootstrap de categorização (%s).",
+            type(exc).__name__,
+        )
+        raise BootstrapError(_BOOTSTRAP_STORAGE_ERROR_MSG) from exc
+
+    deterministic = DeterministicCategorizer()
+    gemini = GeminiCategorizer()
+    cat_service = ProductCategorizationService(
+        deterministic_categorizer=deterministic,
+        gemini_categorizer=gemini,
+    )
+    storage_service = ProductCategorizationStorageService(database_manager)
+    return NFCeCategorizationWorkflowService(cat_service, storage_service)
+
+
+@st.cache_resource(show_spinner=False)
+def get_categorization_workflow_service() -> NFCeCategorizationWorkflowService:
+    """Retorna a instância compartilhada e stateless de `NFCeCategorizationWorkflowService`."""
+    return build_categorization_workflow_service()

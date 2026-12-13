@@ -616,3 +616,39 @@ def test_svrs_fallback_validates_dns_and_blocks_on_dns_failure(
     assert checked_hosts == ["www.sefaz.rs.gov.br", "dfe-portal.svrs.rs.gov.br"]
     # Apenas a tentativa primária ocorreu; nenhuma requisição SVRS foi feita
     assert session.get.call_count == 1
+
+
+def test_svrs_fallback_passes_real_url_validation_without_monkeypatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import MagicMock
+
+    import requests
+
+    from src.services.nfce_http_client import NFCeHttpClient
+
+    client = NFCeHttpClient()
+    monkeypatch.setattr(client, "_verify_host_resolves_to_public_ips", lambda host: None)
+
+    primary_url = (
+        "https://www.sefaz.rs.gov.br/NFCE/NFCE-COM.aspx"
+        "?p=43261203277101000100650010001405871553810120%7C3%7C1"
+    )
+    expected_fallback = (
+        "https://dfe-portal.svrs.rs.gov.br/Dfe/QrCodeNFce"
+        "?p=43261203277101000100650010001405871553810120%7C3%7C1"
+    )
+
+    ok_resp = MagicMock()
+    ok_resp.status_code = 200
+
+    session = MagicMock(spec=requests.Session)
+    session.get.side_effect = [
+        requests.exceptions.ConnectionError("Connection aborted (10054)"),
+        ok_resp,
+    ]
+
+    resp = client._perform_get(session, primary_url, "www.sefaz.rs.gov.br")
+    assert resp is ok_resp
+    assert session.get.call_count == 2
+    assert session.get.call_args_list[1].args[0] == expected_fallback

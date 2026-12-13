@@ -21,7 +21,7 @@ import socket
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import ParseResult, unquote, urlparse
+from urllib.parse import ParseResult, parse_qs, unquote, urlparse
 
 import requests
 
@@ -467,7 +467,10 @@ class NFCeHttpClient:
                 logger.warning(
                     "Conexão resetada em www.sefaz.rs.gov.br; tentando fallback oficial SVRS."
                 )
-                self._validate_initial_url(fallback_url)
+                self._validate_redirect_location(
+                    fallback_url,
+                    parse_qs(parsed_target.query, keep_blank_values=True),
+                )
                 self._verify_host_resolves_to_public_ips("dfe-portal.svrs.rs.gov.br")
                 try:
                     response = session.get(

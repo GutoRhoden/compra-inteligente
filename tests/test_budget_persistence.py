@@ -19,10 +19,10 @@ def test_schema_v3_migration_from_v2_and_unique_constraints(tmp_path: Path) -> N
     with mgr.transaction() as conn:
         conn.execute("PRAGMA user_version = 0")
     mgr.initialize_schema()
-    assert SCHEMA_VERSION == 3
+    assert SCHEMA_VERSION == 4
 
     with mgr.connection() as conn:
-        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 3
+        assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 4
 
     # Upsert geral e por categoria
     with mgr.transaction() as conn:

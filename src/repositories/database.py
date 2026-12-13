@@ -11,7 +11,7 @@ from pathlib import Path
 
 DEFAULT_DATABASE_PATH = "data/compra_inteligente.db"
 DEFAULT_SQLITE_TIMEOUT: float = 30.0
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 class SchemaVersionError(RuntimeError):
@@ -111,6 +111,34 @@ _MIGRATION_2_TO_3_STATEMENTS: tuple[str, ...] = (
     """,
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_budgets_general_unique ON budgets(year, month) WHERE category IS NULL",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_budgets_category_unique ON budgets(year, month, category) WHERE category IS NOT NULL",
+)
+
+_MIGRATION_3_TO_4_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS product_nutrition_cache (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        canonical_key TEXT NOT NULL CHECK (length(trim(canonical_key)) > 0),
+        source TEXT NOT NULL CHECK (source IN ('open_food_facts', 'taco')),
+        source_product_id TEXT,
+        match_method TEXT NOT NULL CHECK (length(trim(match_method)) > 0),
+        status TEXT NOT NULL CHECK (
+            status IN ('matched', 'partial_data', 'ambiguous', 'not_found', 'unavailable')
+        ),
+        source_version TEXT,
+        nova_group INTEGER CHECK (nova_group IS NULL OR (nova_group BETWEEN 1 AND 4)),
+        nutriscore_grade TEXT CHECK (
+            nutriscore_grade IS NULL OR nutriscore_grade IN ('A', 'B', 'C', 'D', 'E')
+        ),
+        nutriments_json TEXT NOT NULL,
+        reference_basis TEXT CHECK (
+            reference_basis IS NULL OR reference_basis IN ('100g', '100ml')
+        ),
+        fetched_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_nutrition_cache_key_source ON product_nutrition_cache(canonical_key, source)",
+    "CREATE INDEX IF NOT EXISTS idx_nutrition_cache_status ON product_nutrition_cache(status)",
 )
 
 _MIGRATION_1_TO_2_STATEMENTS: tuple[str, ...] = (
@@ -292,7 +320,7 @@ class DatabaseManager:
 
     @staticmethod
     def apply_schema(conn: sqlite3.Connection) -> None:
-        """Aplica o schema v3 ou migra incrementalmente de v1/v2 para v3."""
+        """Aplica o schema v4 ou migra incrementalmente de v1/v2/v3 para v4."""
         current_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
         if current_version == SCHEMA_VERSION:
             return
@@ -303,6 +331,8 @@ class DatabaseManager:
                 conn.execute(statement)
             for statement in _MIGRATION_2_TO_3_STATEMENTS:
                 conn.execute(statement)
+            for statement in _MIGRATION_3_TO_4_STATEMENTS:
+                conn.execute(statement)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             return
         if current_version == 1:
@@ -310,14 +340,23 @@ class DatabaseManager:
                 conn.execute(statement)
             for statement in _MIGRATION_2_TO_3_STATEMENTS:
                 conn.execute(statement)
+            for statement in _MIGRATION_3_TO_4_STATEMENTS:
+                conn.execute(statement)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             return
         if current_version == 2:
             for statement in _MIGRATION_2_TO_3_STATEMENTS:
                 conn.execute(statement)
+            for statement in _MIGRATION_3_TO_4_STATEMENTS:
+                conn.execute(statement)
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            return
+        if current_version == 3:
+            for statement in _MIGRATION_3_TO_4_STATEMENTS:
+                conn.execute(statement)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             return
         raise SchemaVersionError(
             f"Versão de schema incompatível: encontrada {current_version}, "
-            f"esperada 0, 1, 2 ou {SCHEMA_VERSION}."
+            f"esperada 0, 1, 2, 3 ou {SCHEMA_VERSION}."
         )

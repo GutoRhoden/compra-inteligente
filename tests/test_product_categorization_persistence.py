@@ -99,7 +99,7 @@ def test_new_database_initializes_directly_to_schema_v2(tmp_path: Path) -> None:
     mgr = DatabaseManager(db_path)
     version = mgr.initialize_schema()
 
-    assert version == SCHEMA_VERSION == 3
+    assert version == SCHEMA_VERSION == 4
     with mgr.connection() as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         tables = {

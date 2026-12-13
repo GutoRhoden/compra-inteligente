@@ -36,44 +36,93 @@ NAVIGATION_PAGES: tuple[str, ...] = (
 def render_about_view() -> None:
     """Renderiza a página institucional com o escopo atual e evolutivo do projeto."""
     st.header("Sobre o projeto")
+    with st.container(border=True):
+        st.markdown(
+            "**Compra Inteligente — AI Market Insights** é uma aplicação voltada ao "
+            "registro estruturado, categorização híbrida e acompanhamento financeiro e "
+            "nutricional de compras de supermercado a partir de NFC-e (SEFAZ-RS)."
+        )
+
+    col_cap, col_arch = st.columns(2)
+    with col_cap:
+        with st.container(border=True):
+            st.subheader("Capacidades disponíveis nesta versão")
+            st.markdown(
+                "- **Leitura e validação de QR Code de NFC-e (RS):** decodificação OpenCV/ZXing e validação normativa.\n"
+                "- **Consulta pública segura:** extração de emitente, itens, totais e pagamentos.\n"
+                "- **Persistência local em SQLite (v4):** transações ACID com precisão `Decimal` e prevenção de duplicidade.\n"
+                "- **Categorização híbrida:** regras determinísticas + fallback semântico Gemini.\n"
+                "- **Análises e Qualidade Alimentar:** séries temporais, produtos, orçamento mensal, Open Food Facts v3 e TACO."
+            )
+    with col_arch:
+        with st.container(border=True):
+            st.subheader("Arquitetura e Tecnologias")
+            st.markdown(
+                "- **Camadas desacopladas:** `models` → `repositories` → `services` → `interface`.\n"
+                "- **Stack:** Python 3.13, Streamlit, SQLite, OpenCV, ZXing, Requests, BeautifulSoup4, `google-genai` e pytest.\n"
+                "- **Confiabilidade:** zero conversão de `Decimal` para `float` nos cálculos e ausência de chamadas externas no carregamento do Dashboard."
+            )
+
+    with st.container(border=True):
+        st.subheader("Evolução planejada (próximas etapas)")
+        st.info(
+            "A consulta nutricional em lote sob demanda pela interface e recomendações "
+            "nutricionais personalizadas fazem parte do roadmap evolutivo e ainda não estão implementados nesta versão."
+        )
+
+
+def _inject_base_styles() -> None:
     st.markdown(
-        "**Compra Inteligente — AI Market Insights** é uma aplicação voltada ao "
-        "registro estruturado e acompanhamento de compras de supermercado a partir "
-        "de Notas Fiscais de Consumidor Eletrônicas (NFC-e)."
+        """
+        <style>
+        .ci-header {
+            background-color: #FFFFFF;
+            border: 1px solid #E2E8F0;
+            border-radius: 12px;
+            padding: 1rem 1.25rem;
+            margin-bottom: 0.75rem;
+        }
+        .ci-header-title {
+            font-size: 1.35rem;
+            font-weight: 700;
+            color: #0F172A;
+            margin: 0;
+        }
+        .ci-header-subtitle {
+            font-size: 0.85rem;
+            color: #64748B;
+            margin: 0.15rem 0 0 0;
+        }
+        [data-testid="stMetric"] {
+            background-color: #FFFFFF;
+            border: 1px solid #E2E8F0;
+            border-radius: 12px;
+            padding: 0.75rem 1rem;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
     )
 
-    st.subheader("Capacidades disponíveis nesta versão")
+
+def _render_top_navigation() -> str:
     st.markdown(
-        "- **Leitura e validação de QR Code de NFC-e (RS):** decodificação de "
-        "imagens e validação estrutural/normativa da URL oficial da SEFAZ-RS.\n"
-        "- **Consulta pública oficial:** obtenção segura da página pública da "
-        "NFC-e com extração estruturada de emitente, itens, totais e pagamentos.\n"
-        "- **Persistência local em SQLite:** armazenamento transacional com "
-        "precisão decimal (`Decimal`), prevenção de duplicidade e histórico paginado.\n"
-        "- **Análises financeiras, de produtos, temporais e orçamento:** "
-        "indicadores consolidados, séries diárias/semanais/mensais, ranking de "
-        "produtos e acompanhamento de orçamento mensal."
+        """
+        <div class="ci-header">
+            <p class="ci-header-title">Compra Inteligente &bull; AI Market Insights</p>
+            <p class="ci-header-subtitle">Registro estruturado, categorização híbrida e análise de compras via NFC-e.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
-
-    st.subheader("Evolução planejada (próximas etapas)")
-    st.info(
-        "Os insights nutricionais assistidos por IA (ex.: integração com Open Food Facts) "
-        "fazem parte do roadmap evolutivo do projeto e ainda não estão implementados nesta versão."
-    )
-
-
-def _render_sidebar_navigation() -> str:
-    st.sidebar.title("Compra Inteligente")
-    st.sidebar.caption("AI Market Insights")
-    st.sidebar.markdown(
-        "Registro e acompanhamento estruturado de compras via NFC-e."
-    )
-    st.sidebar.divider()
-    selected = st.sidebar.radio(
+    selected = st.radio(
         "Navegação",
         options=NAVIGATION_PAGES,
+        horizontal=True,
         key="app_navigation_page",
+        label_visibility="collapsed",
     )
+    st.divider()
     return selected if isinstance(selected, str) else PAGE_DASHBOARD
 
 
@@ -83,10 +132,11 @@ def main() -> None:
         page_title="Compra Inteligente",
         page_icon="🛒",
         layout="wide",
-        initial_sidebar_state="expanded",
+        initial_sidebar_state="collapsed",
     )
+    _inject_base_styles()
 
-    selected_page = _render_sidebar_navigation()
+    selected_page = _render_top_navigation()
 
     if selected_page == PAGE_ABOUT:
         render_about_view()

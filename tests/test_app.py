@@ -48,10 +48,10 @@ def test_app_initial_config_and_default_dashboard_navigation(
     at = AppTest.from_file(str(APP_FILE)).run()
     assert not at.exception
 
-    # Sidebar com identidade visual e exatamente 4 destinos de navegação
-    assert "Compra Inteligente" in _collect_texts(at.sidebar.title)
-    assert "AI Market Insights" in _collect_texts(at.sidebar.caption)
-    nav = at.sidebar.radio(key="app_navigation_page")
+    # Cabeçalho superior com identidade visual e exatamente 4 destinos de navegação
+    assert "Compra Inteligente" in _collect_texts(at.markdown)
+    assert "AI Market Insights" in _collect_texts(at.markdown)
+    nav = at.radio(key="app_navigation_page")
     assert nav.options == [
         "Dashboard",
         "Nova consulta",
@@ -83,7 +83,7 @@ def test_app_navigation_to_new_consultation_and_history_views(
     assert not at.exception
 
     # Navega para Nova consulta
-    at.sidebar.radio(key="app_navigation_page").set_value("Nova consulta")
+    at.radio(key="app_navigation_page").set_value("Nova consulta")
     at.run()
     assert not at.exception
     assert "Nova Consulta de NFC-e" in _collect_texts(at.header)
@@ -91,7 +91,7 @@ def test_app_navigation_to_new_consultation_and_history_views(
     wf.process_from_url.assert_not_called()
 
     # Navega para Histórico
-    at.sidebar.radio(key="app_navigation_page").set_value("Histórico")
+    at.radio(key="app_navigation_page").set_value("Histórico")
     at.run()
     assert not at.exception
     assert "Histórico de NFC-e" in _collect_texts(at.header)
@@ -153,14 +153,14 @@ def test_app_set_page_config_is_called_first_and_base_exception_is_not_swallowed
         calls.append("set_page_config")
         assert kwargs["page_title"] == "Compra Inteligente"
         assert kwargs["layout"] == "wide"
-        assert kwargs["initial_sidebar_state"] == "expanded"
+        assert kwargs["initial_sidebar_state"] == "collapsed"
 
-    def _fake_sidebar_nav() -> str:
-        calls.append("sidebar_nav")
+    def _fake_top_nav() -> str:
+        calls.append("top_nav")
         return app_module.PAGE_DASHBOARD
 
     monkeypatch.setattr(app_module.st, "set_page_config", _fake_set_page_config)
-    monkeypatch.setattr(app_module, "_render_sidebar_navigation", _fake_sidebar_nav)
+    monkeypatch.setattr(app_module, "_render_top_navigation", _fake_top_nav)
     monkeypatch.setattr(
         app_module,
         "get_workflow_service",
@@ -170,7 +170,7 @@ def test_app_set_page_config_is_called_first_and_base_exception_is_not_swallowed
     with pytest.raises(KeyboardInterrupt):
         app_module.main()
 
-    assert calls == ["set_page_config", "sidebar_nav"]
+    assert calls == ["set_page_config", "top_nav"]
 
 
 def test_bootstrap_categorization_workflow_caches_and_works_without_gemini_key(

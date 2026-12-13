@@ -11,7 +11,7 @@ from pathlib import Path
 
 DEFAULT_DATABASE_PATH = "data/compra_inteligente.db"
 DEFAULT_SQLITE_TIMEOUT: float = 30.0
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 class SchemaVersionError(RuntimeError):
@@ -83,6 +83,34 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_nfce_items_document_id ON nfce_items(document_id)",
     "CREATE INDEX IF NOT EXISTS idx_nfce_items_description ON nfce_items(description)",
     "CREATE INDEX IF NOT EXISTS idx_nfce_payments_document_id ON nfce_payments(document_id)",
+)
+
+_MIGRATION_2_TO_3_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS budgets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        year INTEGER NOT NULL CHECK (year BETWEEN 2000 AND 2100),
+        month INTEGER NOT NULL CHECK (month BETWEEN 1 AND 12),
+        category TEXT CHECK (
+            category IS NULL OR category IN (
+                'Hortifruti',
+                'Carnes e proteínas',
+                'Laticínios',
+                'Cereais e grãos',
+                'Bebidas',
+                'Produtos industrializados',
+                'Limpeza',
+                'Higiene pessoal',
+                'Outros'
+            )
+        ),
+        amount_limit TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_budgets_general_unique ON budgets(year, month) WHERE category IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_budgets_category_unique ON budgets(year, month, category) WHERE category IS NOT NULL",
 )
 
 _MIGRATION_1_TO_2_STATEMENTS: tuple[str, ...] = (
@@ -264,7 +292,7 @@ class DatabaseManager:
 
     @staticmethod
     def apply_schema(conn: sqlite3.Connection) -> None:
-        """Aplica o schema v2 ou migra incrementalmente de v1 para v2."""
+        """Aplica o schema v3 ou migra incrementalmente de v1/v2 para v3."""
         current_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
         if current_version == SCHEMA_VERSION:
             return
@@ -273,14 +301,23 @@ class DatabaseManager:
                 conn.execute(statement)
             for statement in _MIGRATION_1_TO_2_STATEMENTS:
                 conn.execute(statement)
+            for statement in _MIGRATION_2_TO_3_STATEMENTS:
+                conn.execute(statement)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             return
         if current_version == 1:
             for statement in _MIGRATION_1_TO_2_STATEMENTS:
                 conn.execute(statement)
+            for statement in _MIGRATION_2_TO_3_STATEMENTS:
+                conn.execute(statement)
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            return
+        if current_version == 2:
+            for statement in _MIGRATION_2_TO_3_STATEMENTS:
+                conn.execute(statement)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             return
         raise SchemaVersionError(
             f"Versão de schema incompatível: encontrada {current_version}, "
-            f"esperada 0, 1 ou {SCHEMA_VERSION}."
+            f"esperada 0, 1, 2 ou {SCHEMA_VERSION}."
         )

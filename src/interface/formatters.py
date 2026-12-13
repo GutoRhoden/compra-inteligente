@@ -14,7 +14,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from src.models.nfce_document import NFCeConsultationStatus, NFCeIssuer
+from src.models.nfce_document import NFCeConsultationStatus, NFCeIssuer, NFCeItem
+from src.models.product_categorization import (
+    CategorizationStatus,
+    ProductCategorizationResult,
+    ProductCategory,
+)
 from src.repositories.nfce_repository import StoredNFCeRecord
 from src.services.nfce_workflow_service import NFCeWorkflowResult, NFCeWorkflowStatus
 
@@ -388,4 +393,121 @@ def map_workflow_status_feedback(
             "Ocorreu uma falha interna inesperada durante o processamento. "
             "Nenhuma alteração indevida foi gravada. Tente novamente."
         ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CategorySpendSummary:
+    """Resumo financeiro imutável de uma categoria específica."""
+
+    category: ProductCategory
+    total_amount: Decimal
+    confirmed_price_items_count: int
+    unconfirmed_price_items_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class CategoryAggregationSummary:
+    """Agregação financeira e operacional por categoria de produtos em `Decimal` puro."""
+
+    by_category: tuple[CategorySpendSummary, ...]
+    total_classified_amount: Decimal
+    classified_confirmed_price_count: int
+    classified_unconfirmed_price_count: int
+    unclassified_count: int
+    ambiguous_count: int
+    fallback_unavailable_count: int
+
+
+def build_category_aggregation(
+    entries: Sequence[tuple[NFCeItem, ProductCategorizationResult | None]],
+) -> CategoryAggregationSummary:
+    """Agrega valores financeiros por `ProductCategory` sem `float` e sem converter `None` em zero.
+
+    Soma exclusivamente itens com `status == CLASSIFIED` e `item.total_price is not None`.
+    """
+    if isinstance(entries, (str, bytes, bytearray)) or not isinstance(entries, Sequence):
+        raise TypeError("entries deve ser uma Sequence de (NFCeItem, ProductCategorizationResult | None).")
+
+    totals_by_cat: dict[ProductCategory, Decimal] = {}
+    confirmed_by_cat: dict[ProductCategory, int] = {}
+    unconfirmed_by_cat: dict[ProductCategory, int] = {}
+
+    total_classified_amount = Decimal("0.00")
+    classified_confirmed_price_count = 0
+    classified_unconfirmed_price_count = 0
+    unclassified_count = 0
+    ambiguous_count = 0
+    fallback_unavailable_count = 0
+
+    for entry in entries:
+        if not isinstance(entry, tuple) or len(entry) != 2:
+            raise TypeError(
+                "Cada elemento de entries deve ser uma tupla (NFCeItem, ProductCategorizationResult | None)."
+            )
+        item, cat_result = entry
+        if not isinstance(item, NFCeItem):
+            raise TypeError("O primeiro elemento deve ser NFCeItem.")
+        if cat_result is not None and not isinstance(cat_result, ProductCategorizationResult):
+            raise TypeError(
+                "O segundo elemento deve ser ProductCategorizationResult ou None."
+            )
+
+        if cat_result is None or cat_result.status is CategorizationStatus.UNCLASSIFIED:
+            unclassified_count += 1
+            continue
+
+        if cat_result.status is CategorizationStatus.AMBIGUOUS:
+            ambiguous_count += 1
+            continue
+
+        if cat_result.status is CategorizationStatus.FALLBACK_UNAVAILABLE:
+            fallback_unavailable_count += 1
+            continue
+
+        # status is CategorizationStatus.CLASSIFIED (category garantida não nula)
+        category = cat_result.category
+        if category is None:
+            unclassified_count += 1
+            continue
+
+        if category not in totals_by_cat:
+            totals_by_cat[category] = Decimal("0.00")
+            confirmed_by_cat[category] = 0
+            unconfirmed_by_cat[category] = 0
+
+        if item.total_price is None:
+            classified_unconfirmed_price_count += 1
+            unconfirmed_by_cat[category] += 1
+        else:
+            dec_price = _validate_finite_decimal(
+                item.total_price,
+                arg_name="item.total_price",
+            )
+            totals_by_cat[category] += dec_price
+            total_classified_amount += dec_price
+            classified_confirmed_price_count += 1
+            confirmed_by_cat[category] += 1
+
+    ordered_summaries = tuple(
+        CategorySpendSummary(
+            category=cat,
+            total_amount=totals_by_cat[cat],
+            confirmed_price_items_count=confirmed_by_cat[cat],
+            unconfirmed_price_items_count=unconfirmed_by_cat[cat],
+        )
+        for cat in sorted(
+            totals_by_cat.keys(),
+            key=lambda c: (-totals_by_cat[c], c.value),
+        )
+    )
+
+    return CategoryAggregationSummary(
+        by_category=ordered_summaries,
+        total_classified_amount=total_classified_amount,
+        classified_confirmed_price_count=classified_confirmed_price_count,
+        classified_unconfirmed_price_count=classified_unconfirmed_price_count,
+        unclassified_count=unclassified_count,
+        ambiguous_count=ambiguous_count,
+        fallback_unavailable_count=fallback_unavailable_count,
     )

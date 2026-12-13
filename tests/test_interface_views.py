@@ -1454,3 +1454,104 @@ def test_dashboard_budget_form_persists_updates_and_rejects_invalid_with_real_sq
     after_invalid = budget_svc.get_budget(year=now_utc.year, month=now_utc.month)
     assert after_invalid is not None
     assert after_invalid.amount_limit == Decimal("2000.00")
+
+
+def test_dashboard_nutrition_tab_renders_with_sqlite_cache(
+    app_test_env: None,
+    tmp_path: Path,
+) -> None:
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from unittest.mock import MagicMock
+
+    from src.interface.bootstrap import DashboardAnalyticsServices
+    from src.models.nfce_document import NFCeItem
+    from src.models.nutrition import (
+        NutritionMatchStatus,
+        NutritionProfile,
+        NutritionReferenceBasis,
+        NutritionSource,
+    )
+    from src.models.product_categorization import (
+        CategorizationMethod,
+        CategorizationStatus,
+        ConfidenceLevel,
+        ProductCategorizationResult,
+        ProductCategory,
+    )
+    from src.repositories.database import DatabaseManager
+    from src.repositories.nutrition_repository import NutritionRepository
+    from src.services.budget_service import BudgetService
+    from src.services.categorization_workflow_service import NFCeCategorizationWorkflowService
+    from src.services.nutrition_analysis_service import NutritionAnalysisService
+    from src.services.product_analysis_service import ProductAnalysisService
+    from src.services.temporal_analysis_service import TemporalAnalysisService
+
+    db_path = tmp_path / "nutrition_tab.db"
+    mgr = DatabaseManager(db_path)
+    mgr.initialize_schema()
+
+    now = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+    with mgr.transaction() as conn:
+        NutritionRepository(conn).upsert(
+            NutritionProfile(
+                canonical_key="gtin:7891000100103",
+                source=NutritionSource.OPEN_FOOD_FACTS,
+                source_product_id="7891000100103",
+                match_method="gtin_exact",
+                status=NutritionMatchStatus.MATCHED,
+                source_version="v3",
+                nova_group=4,
+                nutriscore_grade="D",
+                reference_basis=NutritionReferenceBasis.PER_100G,
+                nutriments=(("sugars_g", Decimal("10.0")),),
+                fetched_at=now,
+                updated_at=now,
+            )
+        )
+
+    wf = _make_workflow_mock()
+    wf.list_history.return_value = [_make_stored_record(1, total_amount=Decimal("20.00"))]
+
+    cwf = MagicMock(spec=NFCeCategorizationWorkflowService)
+    cwf.list_entries_for_aggregation.return_value = [
+        (
+            NFCeItem(
+                description="BISCOITO",
+                ean="7891000100103",
+                quantity=Decimal("200"),
+                unit="G",
+                total_price=Decimal("20.00"),
+            ),
+            ProductCategorizationResult(
+                category=ProductCategory.PRODUTOS_INDUSTRIALIZADOS,
+                status=CategorizationStatus.CLASSIFIED,
+                method=CategorizationMethod.DETERMINISTIC_RULE,
+                confidence=ConfidenceLevel.HIGH,
+                justification="Regra",
+                classifier_version="1.0.0",
+            ),
+        )
+    ]
+
+    analytics = DashboardAnalyticsServices(
+        financial_service=None,
+        product_service=ProductAnalysisService(wf),
+        temporal_service=TemporalAnalysisService(wf),
+        budget_service=BudgetService(mgr, wf),
+        nutrition_service=NutritionAnalysisService(),
+        nutrition_db_manager=mgr,
+    )
+
+    def _run_dashboard(wf_arg: object, cwf_arg: object, analytics_arg: object) -> None:
+        from src.interface.views import render_dashboard_view
+
+        render_dashboard_view(
+            wf_arg,  # type: ignore[arg-type]
+            categorization_workflow=cwf_arg,  # type: ignore[arg-type]
+            analytics_services=analytics_arg,  # type: ignore[arg-type]
+        )
+
+    at = AppTest.from_function(_run_dashboard, args=(wf, cwf, analytics)).run(timeout=15)
+    assert not at.exception
+    assert any("disponibilidade de informações nutricionais" in c.value for c in at.caption)

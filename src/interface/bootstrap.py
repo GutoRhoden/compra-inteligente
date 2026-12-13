@@ -31,6 +31,7 @@ from src.services.nfce_http_client import NFCeHttpClient
 from src.services.nfce_parser_service import NFCeParserService
 from src.services.nfce_storage_service import NFCeStorageService
 from src.services.nfce_workflow_service import NFCeWorkflowService
+from src.services.nutrition_analysis_service import NutritionAnalysisService
 from src.services.product_analysis_service import ProductAnalysisService
 from src.services.product_categorization_service import ProductCategorizationService
 from src.services.product_categorization_storage_service import (
@@ -162,6 +163,8 @@ class DashboardAnalyticsServices:
     product_service: ProductAnalysisService
     temporal_service: TemporalAnalysisService
     budget_service: BudgetService
+    nutrition_service: NutritionAnalysisService | None = None
+    nutrition_db_manager: DatabaseManager | None = None
 
 
 def build_analytics_services(
@@ -202,11 +205,14 @@ def build_analytics_services(
         workflow_service,
         categorization_workflow_service=categorization_workflow_service,
     )
+    nutrition_service = NutritionAnalysisService()
     return DashboardAnalyticsServices(
         financial_service=financial_service,
         product_service=product_service,
         temporal_service=temporal_service,
         budget_service=budget_service,
+        nutrition_service=nutrition_service,
+        nutrition_db_manager=database_manager,
     )
 
 

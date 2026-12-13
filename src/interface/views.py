@@ -51,6 +51,7 @@ from src.models.product_categorization import (
 )
 from src.models.temporal_analysis import TimeGranularity, TrendDirection
 from src.repositories.nfce_repository import StoredNFCeRecord
+from src.repositories.nutrition_repository import NutritionRepository
 from src.repositories.product_categorization_repository import (
     StoredItemCategorization,
     StoredItemRef,
@@ -945,6 +946,112 @@ def _render_analytics_budget_tab(
         st.error("Atenção: o orçamento definido para este período foi excedido.")
 
 
+def _render_analytics_nutrition_tab(
+    analytics_services: DashboardAnalyticsServices,
+    *,
+    categorization_workflow: NFCeCategorizationWorkflowService | None,
+    document_ids: Sequence[int],
+) -> None:
+    if (
+        analytics_services.nutrition_service is None
+        or analytics_services.nutrition_db_manager is None
+        or categorization_workflow is None
+    ):
+        st.info("Análise nutricional indisponível sem serviço de categorização e cache local.")
+        return
+
+    try:
+        entries = categorization_workflow.list_entries_for_aggregation(document_ids)
+        with analytics_services.nutrition_db_manager.connection() as conn:
+            cached_profiles = NutritionRepository(conn).list_all(limit=1000)
+        profiles_by_key: dict[str, list] = {}
+        for prof in cached_profiles:
+            profiles_by_key.setdefault(prof.canonical_key, []).append(prof)
+        nut_res = analytics_services.nutrition_service.analyze_items(entries, profiles_by_key)
+    except Exception as exc:
+        logger.warning("Falha na análise nutricional (%s).", type(exc).__name__)
+        st.warning("Não foi possível carregar os indicadores nutricionais no momento.")
+        return
+
+    ov = nut_res.overview
+    st.caption(
+        "Este indicador representa a disponibilidade de informações nutricionais nos "
+        "produtos identificados. Não representa a qualidade geral da alimentação."
+    )
+    n1, n2, n3, n4 = st.columns(4)
+    n1.metric("Itens Alimentícios", str(ov.total_food_items_count))
+    n2.metric("Perfis Completos", str(ov.matched_items_count))
+    n3.metric("Perfis Parciais", str(ov.partial_data_items_count))
+    n4.metric("Cobertura", format_percentage(nut_res.coverage_percentage))
+
+    st.caption(
+        f"Não encontrados: {ov.not_found_items_count} | "
+        f"Ambíguos: {ov.ambiguous_items_count} | "
+        f"Indisponíveis: {ov.unavailable_items_count}"
+    )
+
+    if nut_res.nova_distribution:
+        st.subheader("Distribuição NOVA (1 a 4)")
+        st.bar_chart({f"NOVA {s.nova_group}": s.items_count for s in nut_res.nova_distribution})
+        st.dataframe(
+            [
+                {
+                    "Grupo NOVA": str(s.nova_group),
+                    "Itens": str(s.items_count),
+                    "Participação": format_percentage(s.percentage_of_nova_classified),
+                    "Gasto Confirmado": format_brl_money(s.confirmed_spend_amount),
+                }
+                for s in nut_res.nova_distribution
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+
+    if nut_res.nutriscore_distribution:
+        st.subheader("Distribuição Nutri-Score (A a E)")
+        st.bar_chart({s.grade: s.items_count for s in nut_res.nutriscore_distribution})
+        st.dataframe(
+            [
+                {
+                    "Nutri-Score": s.grade,
+                    "Itens": str(s.items_count),
+                    "Participação": format_percentage(s.percentage_of_scored),
+                    "Gasto Confirmado": format_brl_money(s.confirmed_spend_amount),
+                }
+                for s in nut_res.nutriscore_distribution
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+
+    if nut_res.nutrient_estimates:
+        st.subheader("Estimativa Nutricional dos Produtos Adquiridos")
+        st.caption(
+            "Estimativa baseada apenas em produtos com unidade fiscal compatível (KG/G para 100g; "
+            "L/ML para 100ml). Itens vendidos por UN sem peso confirmado são excluídos. "
+            "Não representa consumo efetivo."
+        )
+        st.dataframe(
+            [
+                {
+                    "Nutriente": e.nutrient_key,
+                    "Base": e.reference_basis.value,
+                    "Total Estimado": format_quantity(e.estimated_total_amount),
+                    "Itens Incluídos": str(e.included_items_count),
+                    "Excluídos (UN/incompatível)": str(e.excluded_incompatible_unit_count),
+                }
+                for e in nut_res.nutrient_estimates
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+
+    st.caption(
+        "Fontes: Open Food Facts (API v3, ODbL) e TACO 4ª Edição (NEPA/Unicamp). "
+        "Dados ausentes não são convertidos em zero."
+    )
+
+
 def render_dashboard_view(
     workflow: NFCeWorkflowService,
     *,
@@ -1015,12 +1122,13 @@ def render_dashboard_view(
 
     if analytics_services is not None:
         st.divider()
-        tab_fin, tab_temp, tab_prod, tab_budget = st.tabs(
+        tab_fin, tab_temp, tab_prod, tab_budget, tab_nutrition = st.tabs(
             [
                 "Visão Geral & Categorias",
                 "Evolução Temporal",
                 "Análise de Produtos",
                 "Orçamento Mensal",
+                "Qualidade Alimentar",
             ]
         )
         with tab_fin:
@@ -1031,6 +1139,12 @@ def render_dashboard_view(
             _render_analytics_products_tab(analytics_services)
         with tab_budget:
             _render_analytics_budget_tab(analytics_services)
+        with tab_nutrition:
+            _render_analytics_nutrition_tab(
+                analytics_services,
+                categorization_workflow=categorization_workflow,
+                document_ids=[r.document_id for r in analyzed_records],
+            )
 
     st.subheader("Compras Recentes")
     st.dataframe(

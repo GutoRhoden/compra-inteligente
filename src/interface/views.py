@@ -1109,12 +1109,11 @@ def render_dashboard_view(
             "Nenhuma NFC-e cadastrada ainda. Utilize a seção 'Nova Consulta' para "
             "registrar sua primeira compra."
         )
-        return
 
     analyzed_records = records[:DASHBOARD_MAX_RECORDS]
     recent_records = analyzed_records[:DASHBOARD_RECENT_LIMIT]
 
-    if categorization_workflow is not None:
+    if records and categorization_workflow is not None:
         _render_dashboard_category_breakdown(
             categorization_workflow=categorization_workflow,
             document_ids=[r.document_id for r in analyzed_records],
@@ -1145,6 +1144,9 @@ def render_dashboard_view(
                 categorization_workflow=categorization_workflow,
                 document_ids=[r.document_id for r in analyzed_records],
             )
+
+    if not records:
+        return
 
     st.subheader("Compras Recentes")
     st.dataframe(

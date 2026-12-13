@@ -60,9 +60,9 @@ def test_app_initial_config_and_default_dashboard_navigation(
     ]
     assert nav.value == "Dashboard"
 
-    # Dashboard renderizado e workflow acionado apenas para list_history
+    # Dashboard renderizado com as 5 abas e workflow acionado para list_history
     mock_get_wf.assert_called_once()
-    wf.list_history.assert_called_once()
+    assert wf.list_history.call_count >= 1
     wf.process_from_image.assert_not_called()
     wf.process_from_url.assert_not_called()
     assert "Dashboard de Compras" in _collect_texts(at.header)

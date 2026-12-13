@@ -1555,3 +1555,68 @@ def test_dashboard_nutrition_tab_renders_with_sqlite_cache(
     at = AppTest.from_function(_run_dashboard, args=(wf, cwf, analytics)).run(timeout=15)
     assert not at.exception
     assert any("disponibilidade de informações nutricionais" in c.value for c in at.caption)
+
+
+def test_dashboard_empty_db_renders_all_five_tabs_and_allows_budget(
+    app_test_env: None,
+    tmp_path: Path,
+) -> None:
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from unittest.mock import MagicMock
+
+    from src.interface.bootstrap import DashboardAnalyticsServices
+    from src.repositories.database import DatabaseManager
+    from src.services.budget_service import BudgetService
+    from src.services.categorization_workflow_service import NFCeCategorizationWorkflowService
+    from src.services.nutrition_analysis_service import NutritionAnalysisService
+    from src.services.product_analysis_service import ProductAnalysisService
+    from src.services.temporal_analysis_service import TemporalAnalysisService
+
+    db_path = tmp_path / "empty_tabs.db"
+    mgr = DatabaseManager(db_path)
+    mgr.initialize_schema()
+
+    wf = _make_workflow_mock()
+    wf.list_history.return_value = []
+    cwf = MagicMock(spec=NFCeCategorizationWorkflowService)
+    cwf.list_entries_for_aggregation.return_value = []
+
+    budget_svc = BudgetService(mgr, wf)
+    analytics = DashboardAnalyticsServices(
+        financial_service=None,
+        product_service=ProductAnalysisService(wf),
+        temporal_service=TemporalAnalysisService(wf),
+        budget_service=budget_svc,
+        nutrition_service=NutritionAnalysisService(),
+        nutrition_db_manager=mgr,
+    )
+
+    def _run_dashboard(wf_arg: object, cwf_arg: object, analytics_arg: object) -> None:
+        from src.interface.views import render_dashboard_view
+
+        render_dashboard_view(
+            wf_arg,  # type: ignore[arg-type]
+            categorization_workflow=cwf_arg,  # type: ignore[arg-type]
+            analytics_services=analytics_arg,  # type: ignore[arg-type]
+        )
+
+    at = AppTest.from_function(_run_dashboard, args=(wf, cwf, analytics)).run(timeout=15)
+    assert not at.exception
+    assert len(at.tabs) == 5
+    assert [t.label for t in at.tabs] == [
+        "Visão Geral & Categorias",
+        "Evolução Temporal",
+        "Análise de Produtos",
+        "Orçamento Mensal",
+        "Qualidade Alimentar",
+    ]
+
+    # Mesmo com banco vazio, é possível cadastrar orçamento mensal
+    now_utc = datetime.now(timezone.utc)
+    at.text_input(key="budget_limit_input").set_value("1200.00")
+    at.button(key="FormSubmitter:budget_upsert_form-Salvar orçamento").click().run(timeout=15)
+    assert not at.exception
+    saved = budget_svc.get_budget(year=now_utc.year, month=now_utc.month)
+    assert saved is not None
+    assert saved.amount_limit == Decimal("1200.00")

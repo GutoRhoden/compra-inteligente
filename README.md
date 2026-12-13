@@ -101,4 +101,4 @@ compra-inteligente/
 - **Escopo fiscal**: consulta pública implementada para o layout da **SEFAZ-RS**.
 - **Descontos por item**: o HTML público da SEFAZ-RS não expõe desconto individual por item (`NFCeItem.discount_amount` permanece `None`).
 - **Funcionalidades planejadas (não implementadas nesta versão)**: consulta nutricional em lote sob demanda diretamente pela interface e recomendações nutricionais personalizadas (o sistema não realiza diagnóstico médico/nutricional nem mede consumo efetivo).
-- **Estado atual**: 681 testes automatizados aprovados em execução offline.
+- **Estado atual**: 684 testes automatizados aprovados em execução offline.

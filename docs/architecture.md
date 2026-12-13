@@ -26,7 +26,7 @@ flowchart LR
 ```
 
 1. `NFCeWorkflowService` coordena `NFCeConsultaService` e `NFCeStorageService`.
-2. `NFCeHttpClient` valida DNS/IP contra SSRF e restringe redirecionamentos aos domínios autorizados da SEFAZ-RS.
+2. `NFCeHttpClient` valida DNS/IP contra SSRF e restringe redirecionamentos aos domínios autorizados da SEFAZ-RS (`allow_redirects=False`, `verify=True`). Caso a conexão inicial com `www.sefaz.rs.gov.br` falhe com `ConnectionError` elegível (ex.: reset de conexão, excluindo `SSLError` e `ConnectTimeout`), o cliente executa uma única tentativa controlada no endpoint oficial alternativo da SVRS (`https://dfe-portal.svrs.rs.gov.br/Dfe/QrCodeNFce`), aplicando previamente a mesma validação de URL e resolução DNS pública.
 3. `NFCeStorageService` garante atomicidade transacional e idempotência pela chave de acesso de 44 dígitos.
 
 ---

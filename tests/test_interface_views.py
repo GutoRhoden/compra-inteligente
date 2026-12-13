@@ -1291,3 +1291,166 @@ def test_dashboard_displays_category_aggregation_readonly_without_calling_catego
     metrics = {m.label: m.value for m in at.metric}
     assert metrics["Total Classificado"] == "R$ 10,46"
     assert metrics["Classificação Indisponível"] == "1"
+
+
+def test_dashboard_analytics_tabs_budget_form_and_isolated_failures(
+    app_test_env: None,
+) -> None:
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from unittest.mock import MagicMock
+
+    from src.interface.bootstrap import DashboardAnalyticsServices
+    from src.models.budget import BudgetDefinition, BudgetStatus
+    from src.models.financial_analysis import FinancialAnalysisResult, FinancialOverview
+    from src.models.product_analysis import ProductAnalysisResult
+    from src.models.temporal_analysis import TemporalAnalysisResult, TimeGranularity, TrendDirection
+    from src.services.budget_service import BudgetService
+    from src.services.financial_analysis_service import FinancialAnalysisService
+    from src.services.product_analysis_service import ProductAnalysisService
+    from src.services.temporal_analysis_service import TemporalAnalysisService
+
+    wf = _make_workflow_mock()
+    wf.list_history.return_value = [_make_stored_record(1, total_amount=Decimal("100.00"))]
+
+    fin_svc = MagicMock(spec=FinancialAnalysisService)
+    fin_svc.analyze_period.return_value = FinancialAnalysisResult(
+        overview=FinancialOverview(1, 1, 0, Decimal("100.00"), Decimal("100.00")),
+        total_classified_amount=Decimal("0.00"),
+        category_shares=(),
+        ambiguous_amount=Decimal("0.00"),
+        unclassified_amount=Decimal("0.00"),
+        fallback_unavailable_amount=Decimal("0.00"),
+        uncategorized_amount=Decimal("0.00"),
+        classified_confirmed_price_count=0,
+        classified_unconfirmed_price_count=0,
+        ambiguous_confirmed_price_count=0,
+        ambiguous_unconfirmed_price_count=0,
+        unclassified_confirmed_price_count=0,
+        unclassified_unconfirmed_price_count=0,
+        fallback_unavailable_confirmed_price_count=0,
+        fallback_unavailable_unconfirmed_price_count=0,
+        uncategorized_confirmed_price_count=0,
+        uncategorized_unconfirmed_price_count=0,
+    )
+    prod_svc = MagicMock(spec=ProductAnalysisService)
+    prod_svc.analyze_products.side_effect = RuntimeError("Falha isolada produtos")
+
+    temp_svc = MagicMock(spec=TemporalAnalysisService)
+    temp_svc.analyze_series.return_value = TemporalAnalysisResult(
+        granularity=TimeGranularity.MONTHLY,
+        points=(),
+        trend=TrendDirection.INSUFFICIENT_DATA,
+        documents_without_date_count=0,
+        without_date_confirmed_amount=Decimal("0.00"),
+        without_date_unconfirmed_amount_count=0,
+        issuers_breakdown=(),
+    )
+    temp_svc.compare_periods.side_effect = RuntimeError("Sem comparação")
+
+    budget_svc = MagicMock(spec=BudgetService)
+    budget_def = BudgetDefinition(
+        budget_id=1,
+        year=2026,
+        month=12,
+        category=None,
+        amount_limit=Decimal("50.00"),
+        created_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        updated_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )
+    budget_svc.get_budget_status.return_value = BudgetStatus(
+        budget=budget_def,
+        spent_amount=Decimal("100.00"),
+        remaining_amount=Decimal("-50.00"),
+        consumed_percentage=Decimal("200.00"),
+        is_exceeded=True,
+        confirmed_documents_count=1,
+        unconfirmed_documents_count=0,
+    )
+
+    analytics = DashboardAnalyticsServices(
+        financial_service=fin_svc,
+        product_service=prod_svc,
+        temporal_service=temp_svc,
+        budget_service=budget_svc,
+    )
+
+    def _run_dashboard(wf_arg: object, analytics_arg: object) -> None:
+        from src.interface.views import render_dashboard_view
+
+        render_dashboard_view(wf_arg, analytics_services=analytics_arg)  # type: ignore[arg-type]
+
+    at = AppTest.from_function(_run_dashboard, args=(wf, analytics)).run(timeout=15)
+    assert not at.exception
+    # Falha isolada em produtos gera warning, mas não impede orçamento excedido
+    assert any("Não foi possível carregar a análise de produtos" in w.value for w in at.warning)
+    assert any("orçamento definido para este período foi excedido" in e.value for e in at.error)
+
+
+def test_dashboard_budget_form_persists_updates_and_rejects_invalid_with_real_sqlite(
+    app_test_env: None,
+    tmp_path: Path,
+) -> None:
+    from datetime import datetime, timezone
+    from decimal import Decimal
+
+    from src.interface.bootstrap import DashboardAnalyticsServices
+    from src.repositories.budget_repository import BudgetRepository
+    from src.repositories.database import DatabaseManager
+    from src.services.budget_service import BudgetService
+    from src.services.product_analysis_service import ProductAnalysisService
+    from src.services.temporal_analysis_service import TemporalAnalysisService
+
+    db_path = tmp_path / "budget_apptest.db"
+    mgr = DatabaseManager(db_path)
+    mgr.initialize_schema()
+
+    wf = _make_workflow_mock()
+    wf.list_history.return_value = [_make_stored_record(1, total_amount=Decimal("100.00"))]
+
+    budget_svc = BudgetService(mgr, wf)
+    analytics = DashboardAnalyticsServices(
+        financial_service=None,
+        product_service=ProductAnalysisService(wf),
+        temporal_service=TemporalAnalysisService(wf),
+        budget_service=budget_svc,
+    )
+
+    now_utc = datetime.now(timezone.utc)
+
+    def _run_dashboard(wf_arg: object, analytics_arg: object) -> None:
+        from src.interface.views import render_dashboard_view
+
+        render_dashboard_view(wf_arg, analytics_services=analytics_arg)  # type: ignore[arg-type]
+
+    # 1) Renderização inicial não grava orçamento
+    at = AppTest.from_function(_run_dashboard, args=(wf, analytics)).run(timeout=15)
+    assert not at.exception
+    assert budget_svc.get_budget(year=now_utc.year, month=now_utc.month) is None
+
+    # 2) Envio explícito cria orçamento no SQLite temporário
+    at.text_input(key="budget_limit_input").set_value("1500.00")
+    at.button(key="FormSubmitter:budget_upsert_form-Salvar orçamento").click().run(timeout=15)
+    assert not at.exception
+    created = budget_svc.get_budget(year=now_utc.year, month=now_utc.month)
+    assert created is not None
+    assert created.amount_limit == Decimal("1500.00")
+    assert any("Orçamento mensal salvo com sucesso" in s.value for s in at.success)
+
+    # 3) Atualização do mesmo mês sem duplicação
+    at.text_input(key="budget_limit_input").set_value("2000.00")
+    at.button(key="FormSubmitter:budget_upsert_form-Salvar orçamento").click().run(timeout=15)
+    assert not at.exception
+    updated = budget_svc.get_budget(year=now_utc.year, month=now_utc.month)
+    assert updated is not None
+    assert updated.amount_limit == Decimal("2000.00")
+    with mgr.connection() as conn:
+        assert len(BudgetRepository(conn).list_budgets_for_month(year=now_utc.year, month=now_utc.month)) == 1
+
+    # 4) Envio inválido não sobrescreve nem persiste
+    at.text_input(key="budget_limit_input").set_value("0")
+    at.button(key="FormSubmitter:budget_upsert_form-Salvar orçamento").click().run(timeout=15)
+    assert any("Valor de orçamento inválido" in e.value for e in at.error)
+    after_invalid = budget_svc.get_budget(year=now_utc.year, month=now_utc.month)
+    assert after_invalid is not None
+    assert after_invalid.amount_limit == Decimal("2000.00")

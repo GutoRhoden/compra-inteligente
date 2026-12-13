@@ -10,7 +10,11 @@ from __future__ import annotations
 
 import logging
 import re
+from calendar import monthrange
 from collections.abc import Sequence
+from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 import streamlit as st
@@ -23,7 +27,9 @@ from src.interface.formatters import (
     format_brl_money,
     format_cnpj,
     format_datetime_br,
+    format_percentage,
     format_quantity,
+    format_signed_brl_delta,
     map_workflow_status_feedback,
 )
 from src.interface.validators import ALLOWED_EXTENSIONS, validate_uploaded_image
@@ -41,7 +47,9 @@ from src.models.product_categorization import (
     CategorizationStatus,
     ConfidenceLevel,
     ProductCategorizationResult,
+    ProductCategory,
 )
+from src.models.temporal_analysis import TimeGranularity, TrendDirection
 from src.repositories.nfce_repository import StoredNFCeRecord
 from src.repositories.product_categorization_repository import (
     StoredItemCategorization,
@@ -53,6 +61,9 @@ from src.services.nfce_workflow_service import (
     NFCeWorkflowService,
     NFCeWorkflowStatus,
 )
+
+if TYPE_CHECKING:
+    from src.interface.bootstrap import DashboardAnalyticsServices
 
 logger = logging.getLogger(__name__)
 
@@ -671,10 +682,274 @@ def _render_informational_integrity(
             st.dataframe(prov_rows, use_container_width=True, hide_index=True)
 
 
+def _render_analytics_overview_tab(
+    analytics_services: DashboardAnalyticsServices,
+) -> None:
+    if analytics_services.financial_service is None:
+        st.info("Análise financeira detalhada indisponível sem serviço de categorização.")
+        return
+    try:
+        fin = analytics_services.financial_service.analyze_period()
+    except Exception as exc:
+        logger.warning("Falha na análise financeira (%s).", type(exc).__name__)
+        st.warning("Não foi possível carregar a visão financeira consolidada no momento.")
+        return
+
+    ov = fin.overview
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Total Fiscal Confirmado", format_brl_money(ov.total_confirmed_amount))
+    c2.metric("Notas Confirmadas", str(ov.confirmed_documents_count))
+    c3.metric("Ticket Médio", format_brl_money(ov.average_ticket))
+    c4.metric("Total Classificado (itens)", format_brl_money(fin.total_classified_amount))
+
+    if fin.category_shares:
+        rows = [
+            {
+                "Categoria": cs.category.value,
+                "Total Confirmado": format_brl_money(cs.total_amount),
+                "Participação": format_percentage(cs.percentage_of_classified),
+                "Itens com Preço": str(cs.confirmed_price_items_count),
+                "Itens sem Preço": str(cs.unconfirmed_price_items_count),
+            }
+            for cs in fin.category_shares
+        ]
+        st.dataframe(rows, use_container_width=True, hide_index=True)
+
+    st.caption(
+        f"Valores fora de categorias confirmadas — Ambíguos: {format_brl_money(fin.ambiguous_amount)} | "
+        f"Não classificados: {format_brl_money(fin.unclassified_amount)} | "
+        f"Indisponível: {format_brl_money(fin.fallback_unavailable_amount)} | "
+        f"Sem registro: {format_brl_money(fin.uncategorized_amount)}"
+    )
+
+
+def _render_analytics_temporal_tab(
+    analytics_services: DashboardAnalyticsServices,
+) -> None:
+    granularity_label = st.selectbox(
+        "Granularidade temporal",
+        options=["Mensal", "Semanal", "Diária"],
+        key="dashboard_temporal_granularity",
+    )
+    granularity_map = {
+        "Mensal": TimeGranularity.MONTHLY,
+        "Semanal": TimeGranularity.WEEKLY,
+        "Diária": TimeGranularity.DAILY,
+    }
+    granularity = granularity_map[granularity_label]
+
+    try:
+        temp = analytics_services.temporal_service.analyze_series(granularity=granularity)
+    except Exception as exc:
+        logger.warning("Falha na análise temporal (%s).", type(exc).__name__)
+        st.warning("Não foi possível carregar a evolução temporal no momento.")
+        return
+
+    trend_labels = {
+        TrendDirection.UP: "Alta (descritiva)",
+        TrendDirection.DOWN: "Queda (descritiva)",
+        TrendDirection.STABLE: "Estável (descritiva)",
+        TrendDirection.INSUFFICIENT_DATA: "Histórico insuficiente (< 3 períodos)",
+    }
+    st.caption(f"Direção observada: **{trend_labels[temp.trend]}**")
+
+    if temp.points:
+        chart_data = {
+            pt.period_key: pt.total_confirmed_amount for pt in temp.points
+        }
+        st.bar_chart(chart_data)
+    else:
+        st.info("Sem pontos temporais com data confirmada para exibir.")
+
+    # Comparação mensal automática (mês atual vs mês anterior em UTC)
+    now_utc = datetime.now(timezone.utc)
+    curr_from = datetime(now_utc.year, now_utc.month, 1, 0, 0, 0, tzinfo=timezone.utc)
+    curr_to = datetime(
+        now_utc.year,
+        now_utc.month,
+        monthrange(now_utc.year, now_utc.month)[1],
+        23,
+        59,
+        59,
+        tzinfo=timezone.utc,
+    )
+    prev_year = now_utc.year - 1 if now_utc.month == 1 else now_utc.year
+    prev_month = 12 if now_utc.month == 1 else now_utc.month - 1
+    prev_from = datetime(prev_year, prev_month, 1, 0, 0, 0, tzinfo=timezone.utc)
+    prev_to = datetime(
+        prev_year,
+        prev_month,
+        monthrange(prev_year, prev_month)[1],
+        23,
+        59,
+        59,
+        tzinfo=timezone.utc,
+    )
+    try:
+        comp = analytics_services.temporal_service.compare_periods(
+            current_from=curr_from,
+            current_to=curr_to,
+            previous_from=prev_from,
+            previous_to=prev_to,
+            is_current_incomplete=True,
+        )
+        m1, m2, m3 = st.columns(3)
+        m1.metric(
+            "Mês Atual (em andamento)",
+            format_brl_money(comp.current_overview.total_confirmed_amount),
+            delta=format_signed_brl_delta(comp.amount_delta),
+        )
+        m2.metric(
+            "Mês Anterior",
+            format_brl_money(comp.previous_overview.total_confirmed_amount),
+        )
+        m3.metric(
+            "Variação Percentual",
+            format_percentage(comp.amount_delta_percentage),
+        )
+    except Exception as exc:
+        logger.warning("Falha na comparação entre períodos (%s).", type(exc).__name__)
+        st.warning("Não foi possível calcular a comparação entre períodos no momento.")
+
+
+def _render_analytics_products_tab(
+    analytics_services: DashboardAnalyticsServices,
+) -> None:
+    try:
+        prod_res = analytics_services.product_service.analyze_products()
+    except Exception as exc:
+        logger.warning("Falha na análise de produtos (%s).", type(exc).__name__)
+        st.warning("Não foi possível carregar a análise de produtos no momento.")
+        return
+
+    if not prod_res.products:
+        st.info("Nenhum produto identificado para análise no histórico atual.")
+        return
+
+    rows = []
+    for p in prod_res.products[:50]:
+        qty_str = ", ".join(
+            f"{format_quantity(q.confirmed_quantity)} {q.unit}"
+            for q in p.quantities_by_unit
+            if q.confirmed_quantity_count > 0
+        ) or "Não informada"
+        price_str = ", ".join(
+            f"{ps.unit}: {format_brl_money(ps.avg_unit_price)}"
+            for ps in p.price_summary_by_unit
+            if ps.avg_unit_price is not None
+        ) or "Não informado"
+        rows.append(
+            {
+                "Produto": p.representative_description,
+                "Total Gasto": format_brl_money(p.total_confirmed_amount),
+                "Participação": format_percentage(p.percentage_of_total_spend),
+                "Compras": str(p.distinct_documents_count),
+                "Recorrente": "Sim" if p.is_recurring else "Não",
+                "Quantidades": qty_str,
+                "Preço Unit. Médio": price_str,
+            }
+        )
+    st.dataframe(rows, use_container_width=True, hide_index=True)
+
+
+def _render_analytics_budget_tab(
+    analytics_services: DashboardAnalyticsServices,
+) -> None:
+    now_utc = datetime.now(timezone.utc)
+    col_y, col_m = st.columns(2)
+    year = int(
+        col_y.number_input(
+            "Ano",
+            min_value=2000,
+            max_value=2100,
+            value=now_utc.year,
+            step=1,
+            key="budget_year_input",
+        )
+    )
+    month = int(
+        col_m.number_input(
+            "Mês",
+            min_value=1,
+            max_value=12,
+            value=now_utc.month,
+            step=1,
+            key="budget_month_input",
+        )
+    )
+
+    cat_options = ["Geral (todas as categorias)"] + [c.value for c in ProductCategory]
+    selected_cat_label = st.selectbox(
+        "Escopo do orçamento",
+        options=cat_options,
+        key="budget_category_select",
+    )
+    selected_category = (
+        None
+        if selected_cat_label == "Geral (todas as categorias)"
+        else ProductCategory(selected_cat_label)
+    )
+
+    with st.form("budget_upsert_form"):
+        limit_str = st.text_input(
+            "Limite mensal (R$, ex.: 1500.00)",
+            value="",
+            key="budget_limit_input",
+        )
+        submitted = st.form_submit_button("Salvar orçamento")
+
+    if submitted:
+        try:
+            cleaned = limit_str.strip().replace(",", ".")
+            limit_dec = Decimal(cleaned)
+            analytics_services.budget_service.set_budget(
+                year=year,
+                month=month,
+                amount_limit=limit_dec,
+                category=selected_category,
+            )
+            st.success("Orçamento mensal salvo com sucesso.")
+        except (InvalidOperation, ValueError, TypeError) as exc:
+            st.error(f"Valor de orçamento inválido: {exc}")
+        except Exception as exc:
+            logger.warning("Falha ao salvar orçamento (%s).", type(exc).__name__)
+            st.error("Não foi possível salvar o orçamento no banco local.")
+
+    try:
+        status = analytics_services.budget_service.get_budget_status(
+            year=year,
+            month=month,
+            category=selected_category,
+        )
+    except Exception as exc:
+        logger.warning("Falha ao consultar orçamento (%s).", type(exc).__name__)
+        st.warning("Não foi possível consultar o status do orçamento no momento.")
+        return
+
+    if status is None:
+        st.info("Nenhum orçamento definido para o mês e escopo selecionados.")
+        return
+
+    b1, b2, b3, b4 = st.columns(4)
+    b1.metric("Limite", format_brl_money(status.budget.amount_limit))
+    b2.metric("Gasto Confirmado", format_brl_money(status.spent_amount))
+    b3.metric("Saldo Restante", format_brl_money(status.remaining_amount))
+    b4.metric("Consumido", format_percentage(status.consumed_percentage))
+
+    progress_pct = min(
+        max(int(status.consumed_percentage.to_integral_value(rounding=ROUND_HALF_UP)), 0),
+        100,
+    )
+    st.progress(progress_pct)
+    if status.is_exceeded:
+        st.error("Atenção: o orçamento definido para este período foi excedido.")
+
+
 def render_dashboard_view(
     workflow: NFCeWorkflowService,
     *,
     categorization_workflow: NFCeCategorizationWorkflowService | None = None,
+    analytics_services: DashboardAnalyticsServices | None = None,
 ) -> None:
     """Renderiza o Dashboard geral de compras registradas."""
     if not isinstance(workflow, NFCeWorkflowService):
@@ -737,6 +1012,25 @@ def render_dashboard_view(
             categorization_workflow=categorization_workflow,
             document_ids=[r.document_id for r in analyzed_records],
         )
+
+    if analytics_services is not None:
+        st.divider()
+        tab_fin, tab_temp, tab_prod, tab_budget = st.tabs(
+            [
+                "Visão Geral & Categorias",
+                "Evolução Temporal",
+                "Análise de Produtos",
+                "Orçamento Mensal",
+            ]
+        )
+        with tab_fin:
+            _render_analytics_overview_tab(analytics_services)
+        with tab_temp:
+            _render_analytics_temporal_tab(analytics_services)
+        with tab_prod:
+            _render_analytics_products_tab(analytics_services)
+        with tab_budget:
+            _render_analytics_budget_tab(analytics_services)
 
     st.subheader("Compras Recentes")
     st.dataframe(

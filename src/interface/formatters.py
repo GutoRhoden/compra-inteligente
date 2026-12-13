@@ -511,3 +511,37 @@ def build_category_aggregation(
         ambiguous_count=ambiguous_count,
         fallback_unavailable_count=fallback_unavailable_count,
     )
+
+
+def format_percentage(
+    value: Decimal | None,
+    *,
+    fallback: str = "Não informado",
+) -> str:
+    """Formata um `Decimal` percentual no padrão brasileiro (`12,34%`)."""
+    if value is None:
+        return fallback
+    dec = _validate_finite_decimal(value, arg_name="value")
+    is_negative, int_digits, frac_digits = _split_decimal_parts(dec)
+    if len(frac_digits) < 2:
+        frac_digits = frac_digits.ljust(2, "0")
+    sign_prefix = "-" if is_negative else ""
+    return f"{sign_prefix}{_group_thousands(int_digits)},{frac_digits}%"
+
+
+def format_signed_brl_delta(
+    value: Decimal | None,
+    *,
+    fallback: str = "Não informado",
+) -> str:
+    """Formata variação monetária em `Decimal` com sinal explícito (`+R$ ...` / `-R$ ...`)."""
+    if value is None:
+        return fallback
+    dec = _validate_finite_decimal(value, arg_name="value")
+    if dec == Decimal("0"):
+        return "R$ 0,00"
+    is_negative, int_digits, frac_digits = _split_decimal_parts(dec)
+    if len(frac_digits) < 2:
+        frac_digits = frac_digits.ljust(2, "0")
+    sign_prefix = "-" if is_negative else "+"
+    return f"{sign_prefix}R$ {_group_thousands(int_digits)},{frac_digits}"

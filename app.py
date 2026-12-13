@@ -8,6 +8,7 @@ import streamlit as st
 
 from src.interface.bootstrap import (
     BootstrapError,
+    get_analytics_services,
     get_categorization_workflow_service,
     get_workflow_service,
 )
@@ -48,14 +49,16 @@ def render_about_view() -> None:
         "- **Consulta pública oficial:** obtenção segura da página pública da "
         "NFC-e com extração estruturada de emitente, itens, totais e pagamentos.\n"
         "- **Persistência local em SQLite:** armazenamento transacional com "
-        "precisão decimal (`Decimal`), prevenção de duplicidade e histórico paginado."
+        "precisão decimal (`Decimal`), prevenção de duplicidade e histórico paginado.\n"
+        "- **Análises financeiras, de produtos, temporais e orçamento:** "
+        "indicadores consolidados, séries diárias/semanais/mensais, ranking de "
+        "produtos e acompanhamento de orçamento mensal."
     )
 
     st.subheader("Evolução planejada (próximas etapas)")
     st.info(
-        "A categorização inteligente de produtos, as análises financeiras avançadas "
-        "e os insights nutricionais assistidos por IA fazem parte do roadmap evolutivo "
-        "do projeto e ainda não estão implementados nesta versão."
+        "Os insights nutricionais assistidos por IA (ex.: integração com Open Food Facts) "
+        "fazem parte do roadmap evolutivo do projeto e ainda não estão implementados nesta versão."
     )
 
 
@@ -111,8 +114,21 @@ def main() -> None:
         )
         categorization_workflow = None
 
+    try:
+        analytics_services = get_analytics_services(workflow, categorization_workflow)
+    except BootstrapError as exc:
+        logger.warning(
+            "Serviços analíticos inicializados como indisponíveis (%s).",
+            type(exc).__name__,
+        )
+        analytics_services = None
+
     if selected_page == PAGE_DASHBOARD:
-        render_dashboard_view(workflow, categorization_workflow=categorization_workflow)
+        render_dashboard_view(
+            workflow,
+            categorization_workflow=categorization_workflow,
+            analytics_services=analytics_services,
+        )
     elif selected_page == PAGE_NEW_CONSULTATION:
         render_new_consultation_view(workflow, categorization_workflow=categorization_workflow)
     elif selected_page == PAGE_HISTORY:

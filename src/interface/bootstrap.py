@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+from dataclasses import dataclass
 from pathlib import Path
 
 import streamlit as st
@@ -20,19 +21,23 @@ from src.repositories.database import (
     DatabaseManager,
     SchemaVersionError,
 )
+from src.services.budget_service import BudgetService
 from src.services.categorization_workflow_service import NFCeCategorizationWorkflowService
 from src.services.deterministic_categorizer import DeterministicCategorizer
+from src.services.financial_analysis_service import FinancialAnalysisService
 from src.services.gemini_categorizer import GeminiCategorizer
 from src.services.nfce_consulta_service import NFCeConsultaService
 from src.services.nfce_http_client import NFCeHttpClient
 from src.services.nfce_parser_service import NFCeParserService
 from src.services.nfce_storage_service import NFCeStorageService
 from src.services.nfce_workflow_service import NFCeWorkflowService
+from src.services.product_analysis_service import ProductAnalysisService
 from src.services.product_categorization_service import ProductCategorizationService
 from src.services.product_categorization_storage_service import (
     ProductCategorizationStorageService,
 )
 from src.services.qr_code_service import QRCodeService
+from src.services.temporal_analysis_service import TemporalAnalysisService
 
 logger = logging.getLogger(__name__)
 
@@ -147,3 +152,78 @@ def build_categorization_workflow_service(
 def get_categorization_workflow_service() -> NFCeCategorizationWorkflowService:
     """Retorna a instância compartilhada e stateless de `NFCeCategorizationWorkflowService`."""
     return build_categorization_workflow_service()
+
+
+@dataclass(frozen=True, slots=True)
+class DashboardAnalyticsServices:
+    """Container imutável com os serviços analíticos consumidos pelo Dashboard."""
+
+    financial_service: FinancialAnalysisService | None
+    product_service: ProductAnalysisService
+    temporal_service: TemporalAnalysisService
+    budget_service: BudgetService
+
+
+def build_analytics_services(
+    *,
+    workflow_service: NFCeWorkflowService,
+    categorization_workflow_service: NFCeCategorizationWorkflowService | None = None,
+    db_path: str | Path | None = None,
+) -> DashboardAnalyticsServices:
+    """Compõe os serviços analíticos reutilizando os workflows existentes."""
+    load_dotenv(override=False)
+    target_db_path = _resolve_effective_db_path(db_path)
+
+    try:
+        database_manager = DatabaseManager(target_db_path)
+        database_manager.initialize_schema()
+    except SchemaVersionError as exc:
+        logger.error(
+            "Falha de compatibilidade de schema no bootstrap analítico (%s).",
+            type(exc).__name__,
+        )
+        raise BootstrapError(_BOOTSTRAP_SCHEMA_ERROR_MSG) from exc
+    except (sqlite3.Error, OSError) as exc:
+        logger.error(
+            "Falha de armazenamento/IO no bootstrap analítico (%s).",
+            type(exc).__name__,
+        )
+        raise BootstrapError(_BOOTSTRAP_STORAGE_ERROR_MSG) from exc
+
+    financial_service = (
+        FinancialAnalysisService(workflow_service, categorization_workflow_service)
+        if categorization_workflow_service is not None
+        else None
+    )
+    product_service = ProductAnalysisService(workflow_service)
+    temporal_service = TemporalAnalysisService(workflow_service)
+    budget_service = BudgetService(
+        database_manager,
+        workflow_service,
+        categorization_workflow_service=categorization_workflow_service,
+    )
+    return DashboardAnalyticsServices(
+        financial_service=financial_service,
+        product_service=product_service,
+        temporal_service=temporal_service,
+        budget_service=budget_service,
+    )
+
+
+@st.cache_resource(show_spinner=False)
+def get_analytics_services(
+    _workflow_service: NFCeWorkflowService | None = None,
+    _categorization_workflow_service: NFCeCategorizationWorkflowService | None = None,
+) -> DashboardAnalyticsServices:
+    """Retorna o container compartilhado de serviços analíticos para o Dashboard."""
+    workflow = _workflow_service if _workflow_service is not None else get_workflow_service()
+    cat_workflow = _categorization_workflow_service
+    if cat_workflow is None and _workflow_service is None:
+        try:
+            cat_workflow = get_categorization_workflow_service()
+        except BootstrapError:
+            cat_workflow = None
+    return build_analytics_services(
+        workflow_service=workflow,
+        categorization_workflow_service=cat_workflow,
+    )

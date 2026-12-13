@@ -609,3 +609,38 @@ def test_validate_uploaded_image_rejects_mismatched_corrupted_or_disguised_files
     result = validate_uploaded_image(payload, filename=filename, mime_type=mime_type)
     assert result.is_valid is False
     assert result.error_message is not None and result.error_message.strip() != ""
+
+
+def test_format_percentage_and_signed_brl_delta() -> None:
+    from src.interface.formatters import format_percentage, format_signed_brl_delta
+
+    assert format_percentage(Decimal("12.34")) == "12,34%"
+    assert format_percentage(Decimal("0")) == "0,00%"
+    assert format_percentage(None) == "Não informado"
+
+    assert format_signed_brl_delta(Decimal("50.00")) == "+R$ 50,00"
+    assert format_signed_brl_delta(Decimal("-25.50")) == "-R$ 25,50"
+    assert format_signed_brl_delta(Decimal("0.00")) == "R$ 0,00"
+    assert format_signed_brl_delta(None) == "Não informado"
+
+
+def test_build_analytics_services_composes_container(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.interface.bootstrap import DashboardAnalyticsServices, build_analytics_services
+
+    monkeypatch.setattr("src.interface.bootstrap.load_dotenv", lambda **kw: False)
+    db_file = tmp_path / "analytics.db"
+    wf = build_workflow_service(db_path=db_file)
+
+    container_no_cat = build_analytics_services(
+        workflow_service=wf,
+        categorization_workflow_service=None,
+        db_path=db_file,
+    )
+    assert isinstance(container_no_cat, DashboardAnalyticsServices)
+    assert container_no_cat.financial_service is None
+    assert container_no_cat.product_service is not None
+    assert container_no_cat.temporal_service is not None
+    assert container_no_cat.budget_service is not None

@@ -38,7 +38,7 @@ Variáveis principais do `.env`:
 
 ## 4. Estratégia de Testes e Verificações de Qualidade
 
-Toda a suíte de testes roda **100% offline**, utilizando bancos SQLite temporários (`tmp_path`), fixtures HTML sanitizadas e mocks tipados para HTTP e API Gemini.
+Toda a suíte de testes roda **100% offline**, utilizando bancos SQLite temporários (`tmp_path`), fixtures HTML sanitizadas e mocks tipados para HTTP (SEFAZ-RS e Open Food Facts v3) e API Gemini. A base local TACO (`src/data/taco_foods.json`) funciona integralmente offline; consultas reais ao Open Food Facts ou à API Gemini exigem conexão com a internet.
 
 ```powershell
 # Suíte completa

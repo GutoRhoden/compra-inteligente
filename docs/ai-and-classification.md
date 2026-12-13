@@ -36,3 +36,9 @@ A resposta do modelo é validada rigorosamente antes de ser aceita:
 ## 4. Rastreabilidade e Controle de Versões
 
 Todo `ProductCategorizationResult` registra `status`, `method`, `confidence`, `justification` e `classifier_version`, permitindo auditoria e reprocessamento seletivo (`retry_fallback=True` ou `force_reclassify=True`) no SQLite.
+
+---
+
+## 5. Limites da IA na Avaliação Nutricional
+
+A classificação de **categoria comercial** (`ProductCategory`, assistida por regras/Gemini) é distinta da classificação **NOVA (1–4)** e **Nutri-Score (A–E)**. O Gemini **não** inventa ingredientes, valores nutricionais, grupos NOVA ou Nutri-Score: toda informação nutricional provém exclusivamente de fontes verificáveis (**Open Food Facts API v3** e **TACO 4ª Edição — NEPA/Unicamp**), preservando ausências sem convertê-las em zero.

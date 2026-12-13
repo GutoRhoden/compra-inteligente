@@ -6,7 +6,7 @@ O projeto adota uma arquitetura em camadas com inversão de dependências contro
 
 - **`src/models/`**: entidades e *value objects* imutáveis (`frozen=True, slots=True`), enums e validação de invariantes (`NFCeDocument`, `ProductCategorizationResult`, `FinancialAnalysisResult`, `ProductAnalysisResult`, `TemporalAnalysisResult`).
 - **`src/utils/`**: utilitários puros e determinísticos (`decimal_parser.py`, `url_validator.py`).
-- **`src/repositories/`**: acesso exclusivo ao SQLite (`DatabaseManager`, `NFCeRepository`, `ProductCategorizationRepository`).
+- **`src/repositories/`**: acesso exclusivo ao SQLite (`DatabaseManager`, `NFCeRepository`, `ProductCategorizationRepository`, `BudgetRepository`, `NutritionRepository`), com schema **v4** (migrações incrementais v1 $\rightarrow$ v2 $\rightarrow$ v3 $\rightarrow$ v4) contendo as tabelas `issuers`, `nfce_documents`, `nfce_items`, `nfce_payments`, `item_categorizations`, `budgets` e `product_nutrition_cache`.
 - **`src/services/`**: regras de negócio, integrações HTTP/IA, workflows de orquestração e serviços analíticos.
 - **`src/interface/`**: camada Streamlit (`bootstrap.py`, `validators.py`, `formatters.py`, `views.py`), sem acesso direto ao SQLite e sem lógica de negócio duplicada.
 
@@ -52,6 +52,8 @@ flowchart TD
 - **`FinancialAnalysisService`**: consome `NFCeWorkflowService.list_history()` e `NFCeCategorizationWorkflowService.list_entries_for_aggregation()`, calculando visão geral fiscal (`total_amount`) e participação percentual por categoria (`item.total_price`).
 - **`ProductAnalysisService`**: consome `NFCeWorkflowService.list_history()`, agrupa por GTIN/EAN validado (módulo 10) ou descrição normalizada (`normalize_fiscal_description()`), separa quantidades por unidade, calcula recorrência (`distinct_documents_count >= 2`), datas e preços unitários (`min`/`avg`/`max`).
 - **`TemporalAnalysisService`**: consome `NFCeWorkflowService.list_history()`, agrupa por `DAILY`, `WEEKLY` (ISO) ou `MONTHLY`, calcula direção descritiva (`UP`/`DOWN`/`STABLE`/`INSUFFICIENT_DATA`) e breakdown por estabelecimento.
+- **`BudgetService`**: gerencia orçamentos mensais (geral ou por categoria) na tabela `budgets` e calcula saldo e percentual consumido em `Decimal`.
+- **`NutritionAnalysisService` + Fontes (`OpenFoodFactsClient`, `TacoNutritionService`, `NutritionRepository`)**: o Dashboard lê exclusivamente o cache local `product_nutrition_cache` via `NutritionRepository`, sem disparar chamadas HTTP ou Gemini durante o carregamento da página.
 
 ---
 

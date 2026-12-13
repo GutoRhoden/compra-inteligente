@@ -14,13 +14,17 @@ Cupons fiscais de supermercado contêm informações valiosas sobre consumo, pre
 
 - **Leitura e Validação de QR Code (`QRCodeService`, `url_validator`)**: decodificação de imagens com OpenCV/ZXing e validação estrutural/normativa da URL oficial da SEFAZ-RS.
 - **Consulta Pública Segura (`NFCeHttpClient`, `NFCeParserService`, `NFCeConsultaService`)**: obtenção segura da página HTML da SEFAZ-RS (com proteção contra SSRF e redirecionamentos indevidos), extração de emitente, itens, totais e pagamentos, e reconciliação com os metadados do QR Code.
-- **Persistência Local em SQLite (`DatabaseManager`, `NFCeRepository`, `NFCeStorageService`)**: schema v2 com transações ACID, `PRAGMA foreign_keys = ON`, modo WAL, prevenção de duplicidade por chave de acesso (44 dígitos) e preservação integral de `Decimal` e proveniência dos dados.
+- **Persistência Local em SQLite (`DatabaseManager`, `NFCeRepository`, `NFCeStorageService`, `BudgetRepository`, `NutritionRepository`)**: schema **v4** com transações ACID, `PRAGMA foreign_keys = ON`, modo WAL, prevenção de duplicidade por chave de acesso (44 dígitos) e preservação integral de `Decimal` e proveniência dos dados.
 - **Categorização Híbrida de Produtos (`DeterministicCategorizer`, `GeminiCategorizer`, `ProductCategorizationService`)**: taxonomia fechada de 9 categorias (`ProductCategory`), normalização de descrições fiscais, regras determinísticas prioritárias e fallback semântico opcional via Google Gemini com validação de evidência literal.
 - **Análise Financeira, de Produtos e Temporal**:
   - `FinancialAnalysisService`: total fiscal confirmado, ticket médio, participação percentual por categoria e valores por estado de categorização.
   - `ProductAnalysisService`: identidade por GTIN/EAN (com dígito verificador módulo 10) ou descrição normalizada, ranking por gasto, quantidades por unidade, recorrência (`distinct_documents_count >= 2`), última compra, intervalo médio e resumo de preços unitários (`min`/`avg`/`max`).
   - `TemporalAnalysisService`: séries `DAILY`, `WEEKLY` (ISO) e `MONTHLY`, direção descritiva (`UP`, `DOWN`, `STABLE`, `INSUFFICIENT_DATA`) e breakdown por estabelecimento.
-- **Interface Streamlit (`app.py`, `src/interface/`)**: navegação com **Dashboard**, **Nova consulta**, **Histórico** paginado e **Sobre o projeto**.
+  - `BudgetService`: definição e acompanhamento de orçamento mensal geral ou por categoria.
+- **Avaliação Nutricional e Qualidade Alimentar (`OpenFoodFactsClient`, `TacoNutritionService`, `NutritionAnalysisService`)**:
+  - Consulta à API **v3** do Open Food Facts por GTIN e base local **TACO (4ª Edição, NEPA/Unicamp — amostra curada)**.
+  - Distribuição por grau de processamento **NOVA (1–4)**, **Nutri-Score (A–E)**, cobertura nutricional e estimativa de composição dos produtos adquiridos (`100g` e `100ml`, excluindo `UN` sem peso confirmado).
+- **Interface Streamlit (`app.py`, `src/interface/`)**: navegação com **Dashboard** (5 abas: Visão Geral & Categorias, Evolução Temporal, Análise de Produtos, Orçamento Mensal e Qualidade Alimentar), **Nova consulta**, **Histórico** paginado e **Sobre o projeto**.
 
 ---
 
@@ -96,5 +100,5 @@ compra-inteligente/
 
 - **Escopo fiscal**: consulta pública implementada para o layout da **SEFAZ-RS**.
 - **Descontos por item**: o HTML público da SEFAZ-RS não expõe desconto individual por item (`NFCeItem.discount_amount` permanece `None`).
-- **Funcionalidades planejadas (não implementadas nesta versão)**: acompanhamento de orçamento, integração visual completa dos novos serviços de análise de produtos e séries temporais no Dashboard, e insights nutricionais (ex.: Open Food Facts).
-- **Estado atual**: 655 testes automatizados aprovados em execução offline.
+- **Funcionalidades planejadas (não implementadas nesta versão)**: consulta nutricional em lote sob demanda diretamente pela interface e recomendações nutricionais personalizadas (o sistema não realiza diagnóstico médico/nutricional nem mede consumo efetivo).
+- **Estado atual**: 681 testes automatizados aprovados em execução offline.
